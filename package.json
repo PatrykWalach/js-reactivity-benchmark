@@ -19,6 +19,7 @@
   "dependencies": {
     "@amadeus-it-group/tansu": "^2.0.0",
     "@angular/core": "22.2.6",
+    "@isograph/pico-js": "file:vendor/pico-js",
     "@legendapp/state": "2.1.15",
     "@pravosleva/reactive-engine": "3.0.0",
     "@preact/signals-core": "1.14.5",

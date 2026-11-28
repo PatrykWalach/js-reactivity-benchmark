@@ -181,6 +181,9 @@ importers:
       '@angular/core':
         specifier: 22.2.6
         version: 22.2.6(rxjs@7.8.2)
+      '@isograph/pico-js':
+        specifier: file:vendor/pico-js
+        version: file:vendor/pico-js
       '@legendapp/state':
         specifier: 2.1.15
         version: 2.1.15(react@19.3.1)
@@ -345,6 +348,9 @@ packages:
 
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
+
+  '@isograph/pico-js@file:vendor/pico-js':
+    resolution: {directory: vendor/pico-js, type: directory}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1260,6 +1266,8 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
+
+  '@isograph/pico-js@file:vendor/pico-js': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

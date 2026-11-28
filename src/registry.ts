@@ -20,6 +20,7 @@ export const registry = {
     "@pravosleva/reactive-engine",
     "@pravosleva/reactive-engine",
   ],
+  picoJs: ["pico-js", "@isograph/pico-js"],
 } as const;
 export type FrameworkId = keyof typeof registry;
 export const suites = ["kairo", "mol", "s", "dynamic", "cellx"] as const;

@@ -17,6 +17,7 @@ import { vueReactivityFramework } from "./frameworks/vueReactivity";
 import { svelteFramework } from "./frameworks/svelte";
 import { tansuFramework } from "./frameworks/tansu";
 import { reactiveEngineFramework } from "./frameworks/reactiveEngine";
+import { picoJsFramework } from "./frameworks/picoJs";
 
 export const frameworkInfo: FrameworkInfo[] = [
   { framework: reactiveEngineFramework, testPullCounts: true },
@@ -36,6 +37,7 @@ export const frameworkInfo: FrameworkInfo[] = [
   { framework: usignalFramework, testPullCounts: true },
   { framework: vueReactivityFramework, testPullCounts: true },
   { framework: mobxFramework, testPullCounts: false },
+  { framework: picoJsFramework, testPullCounts: true },
 ];
 
 export const perfTests: TestConfig[] = [

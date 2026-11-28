@@ -1,0 +1,10 @@
+{
+  "name": "@isograph/pico-js",
+  "version": "0.0.0-pr1027",
+  "description": "Vendored copy of @isograph/pico-js sources, isographlabs/isograph PR #1027 @ 0b63767875fa0cc0c733f104bdf92afa3363e9da (not published to npm)",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "license": "MIT"
+}
