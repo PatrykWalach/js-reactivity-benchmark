@@ -1,85 +1,52 @@
-import { unlinkAll, unlinkEdge } from './edges';
+import { unlinkAllSources, unlinkDerivedEdge } from './edges';
 import {
   clearMarkedUnneeded,
   markedUnneeded,
   markedUnneededCount,
 } from './marking';
-import { CLEAN, UNCOMPUTED, type MutableDerivedNode } from './nodes';
+import { type CLEAN, type UNCOMPUTED, type MutableDerivedNode } from './nodes';
 
 /**
- * Internal invariant: the cleanup queue contains a derived node once for each
- * time the node became unneeded while it was not `UNCOMPUTED`, until
- * `disposeNext` or `disposeAll` pops that entry. An entry whose node became
- * needed again stays on the cleanup queue until `disposeNext` or `disposeAll`
- * pops the entry.
+ * Internal invariant: the cleanup queue holds one entry for each release of a
+ * last retain, top-level read, recompute, or disposal that left a derived node
+ * that is not `UNCOMPUTED` unneeded, also when the node already has an entry,
+ * so a loop of top-level reads of a node that nothing retains adds one entry
+ * per read. Each entry stays until `disposeNext` or `disposeAll` pops it, also
+ * when its node became needed again.
  */
-const cleanupQueue: Array<MutableDerivedNode<unknown>> = [];
+export const cleanupQueue: Array<MutableDerivedNode<unknown>> = [];
 
-const SCHEDULE_NOT_PENDING = 0;
-const SCHEDULE_PENDING = 1;
+export const SCHEDULE_NOT_PENDING = 0;
+export const SCHEDULE_PENDING = 1;
 
 type ScheduleStatus = typeof SCHEDULE_NOT_PENDING | typeof SCHEDULE_PENDING;
 
-let scheduleStatus: ScheduleStatus = SCHEDULE_NOT_PENDING;
-
 /**
- * `scheduler.schedule` is called with no arguments at the end of an outermost
- * operation after the cleanup queue went from empty to non-empty. It may call
- * `disposeAll` synchronously. The default disposes during
- * `requestIdleCallback` time where that exists, and for 5 ms per `setTimeout`
- * task elsewhere, while the cleanup queue is non-empty. Assigning
- * `scheduler.schedule` replaces the default.
- *
- * Contract: after a call, the scheduler calls `disposeNext` until it returns
- * false, or calls `disposeAll`.
+ * Whether the end of the next outermost operation calls `scheduler.schedule`
+ * (schedule.ts, `scheduleIfPending`).
  */
-export const scheduler: { schedule: () => void } = {
-  schedule: defaultSchedule,
-};
-
-const TIMEOUT_DISPOSAL_MS = 5;
-
-function defaultSchedule(): void {
-  if (typeof requestIdleCallback === 'function') {
-    requestIdleCallback(disposeWhileIdle);
-  } else {
-    setTimeout(disposeForTimeout, 0);
-  }
-}
-
-function disposeWhileIdle(deadline: IdleDeadline): void {
-  let remaining = true;
-  while (remaining && deadline.timeRemaining() > 0) {
-    remaining = disposeNext();
-  }
-  if (remaining) {
-    requestIdleCallback(disposeWhileIdle);
-  }
-}
-
-function disposeForTimeout(): void {
-  const end = performance.now() + TIMEOUT_DISPOSAL_MS;
-  let remaining = true;
-  while (remaining && performance.now() < end) {
-    remaining = disposeNext();
-  }
-  if (remaining) {
-    setTimeout(disposeForTimeout, 0);
-  }
-}
+export let scheduleStatus: ScheduleStatus =
+  0 satisfies typeof SCHEDULE_NOT_PENDING;
 
 export function addToCleanupQueue(node: MutableDerivedNode<unknown>): void {
   if (cleanupQueue.length === 0) {
-    scheduleStatus = SCHEDULE_PENDING;
+    scheduleStatus = 1 satisfies typeof SCHEDULE_PENDING;
   }
   cleanupQueue.push(node);
 }
 
-export function scheduleIfPending(): void {
-  if (scheduleStatus === SCHEDULE_PENDING) {
-    scheduleStatus = SCHEDULE_NOT_PENDING;
-    scheduler.schedule();
-  }
+/**
+ * Makes the end of the next outermost operation call `scheduler.schedule`, as
+ * an enqueue onto an empty cleanup queue does. `disposeOlderThanUpdates` calls
+ * it when it leaves entries, because they can only age on a later update.
+ */
+export function requestSchedule(): void {
+  scheduleStatus = 1 satisfies typeof SCHEDULE_PENDING;
+}
+
+/** Clears the pending schedule call, right before `scheduleIfPending` makes it. */
+export function clearSchedulePending(): void {
+  scheduleStatus = 0 satisfies typeof SCHEDULE_NOT_PENDING;
 }
 
 /**
@@ -96,14 +63,14 @@ export function disposeNext(): boolean {
     node !== undefined &&
     node.firstRetain === undefined &&
     node.firstDependent === undefined &&
-    node.status !== UNCOMPUTED
+    node.status !== (0 satisfies typeof UNCOMPUTED)
   ) {
-    disposeNode(node);
+    disposeNode(node, 0 satisfies typeof DISPOSE_FROM_CLEANUP_QUEUE, undefined);
   }
   if (cleanupQueue.length > 0) {
     return true;
   }
-  scheduleStatus = SCHEDULE_NOT_PENDING;
+  scheduleStatus = 0 satisfies typeof SCHEDULE_NOT_PENDING;
   return false;
 }
 
@@ -120,30 +87,62 @@ export function disposeAll(): void {
   while (true) {
     const node = cleanupQueue.pop();
     if (node === undefined) {
-      scheduleStatus = SCHEDULE_NOT_PENDING;
+      scheduleStatus = 0 satisfies typeof SCHEDULE_NOT_PENDING;
       return;
     }
     if (
       node.firstRetain === undefined &&
       node.firstDependent === undefined &&
-      node.status !== UNCOMPUTED
+      node.status !== (0 satisfies typeof UNCOMPUTED)
     ) {
-      disposeNode(node);
+      disposeNode(
+        node,
+        0 satisfies typeof DISPOSE_FROM_CLEANUP_QUEUE,
+        undefined,
+      );
     }
   }
 }
 
-function disposeNode(node: MutableDerivedNode<unknown>): void {
-  unlinkAll(node.firstSourceDependency);
+/** A disposal from the cleanup queue, or by `disposeIfUnneeded`. */
+export const DISPOSE_FROM_CLEANUP_QUEUE = 0;
+/** A disposal of a node that the marking of the running write listed. */
+const DISPOSE_MARKED = 1;
+
+type DisposalKind = typeof DISPOSE_FROM_CLEANUP_QUEUE | typeof DISPOSE_MARKED;
+
+/**
+ * Unlinks every edge of `node` and makes it `UNCOMPUTED`. Each derived
+ * dependency that this leaves unneeded goes on the cleanup queue: directly via
+ * `cleanupQueue.push` for `DISPOSE_FROM_CLEANUP_QUEUE` (so a drain does not
+ * re-arm `scheduleStatus` mid-drain), or via `addToCleanupQueue` for `CLEAN`
+ * dependencies and onto `stack` (created on the first push) for non-`CLEAN`
+ * dependencies when `kind === DISPOSE_MARKED`. Returns `stack`.
+ */
+export function disposeNode(
+  node: MutableDerivedNode<unknown>,
+  kind: DisposalKind,
+  initialStack: Array<MutableDerivedNode<unknown>> | undefined,
+): Array<MutableDerivedNode<unknown>> | undefined {
+  let stack = initialStack;
+  unlinkAllSources(node.firstSourceDependency);
   let edge = node.firstDerivedDependency;
   while (edge !== undefined) {
-    unlinkEdge(edge);
+    unlinkDerivedEdge(edge);
     const dependency = edge.dependency;
     if (
       dependency.firstDependent === undefined &&
       dependency.firstRetain === undefined
     ) {
-      addToCleanupQueue(dependency);
+      if (kind === (1 satisfies typeof DISPOSE_MARKED)) {
+        if (dependency.status === (3 satisfies typeof CLEAN)) {
+          addToCleanupQueue(dependency);
+        } else {
+          (stack ??= []).push(dependency);
+        }
+      } else {
+        cleanupQueue.push(dependency);
+      }
     }
     edge = edge.nextDependency;
   }
@@ -151,8 +150,10 @@ function disposeNode(node: MutableDerivedNode<unknown>): void {
   node.lastSourceDependency = undefined;
   node.firstDerivedDependency = undefined;
   node.lastDerivedDependency = undefined;
-  node.status = UNCOMPUTED;
+  node.beyondStop = undefined;
+  node.status = 0 satisfies typeof UNCOMPUTED;
   node.value = undefined;
+  return stack;
 }
 
 /**
@@ -168,32 +169,10 @@ export function disposeMarked(): void {
       if (
         node.firstRetain === undefined &&
         node.firstDependent === undefined &&
-        node.status !== UNCOMPUTED &&
-        node.status !== CLEAN
+        node.status !== (0 satisfies typeof UNCOMPUTED) &&
+        node.status !== (3 satisfies typeof CLEAN)
       ) {
-        unlinkAll(node.firstSourceDependency);
-        let edge = node.firstDerivedDependency;
-        while (edge !== undefined) {
-          unlinkEdge(edge);
-          const dependency = edge.dependency;
-          if (
-            dependency.firstDependent === undefined &&
-            dependency.firstRetain === undefined
-          ) {
-            if (dependency.status === CLEAN) {
-              addToCleanupQueue(dependency);
-            } else {
-              (stack ??= []).push(dependency);
-            }
-          }
-          edge = edge.nextDependency;
-        }
-        node.firstSourceDependency = undefined;
-        node.lastSourceDependency = undefined;
-        node.firstDerivedDependency = undefined;
-        node.lastDerivedDependency = undefined;
-        node.status = UNCOMPUTED;
-        node.value = undefined;
+        stack = disposeNode(node, 1 satisfies typeof DISPOSE_MARKED, stack);
       }
       node = stack?.pop();
     }

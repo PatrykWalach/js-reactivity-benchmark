@@ -6,24 +6,24 @@ import {
 } from './batch';
 import { markMaybeDirtyQueue } from './marking';
 import {
-  MAYBE_DIRTY,
-  DIRTY,
-  OBSERVED,
-  UNCOMPUTED,
-  UNOBSERVED,
+  type MAYBE_DIRTY,
+  type DIRTY,
+  type HAS_CALLBACK,
+  type NO_CALLBACK,
   type DerivedNode,
   type MutableDerivedNode,
   type MutableRetain,
   type Retain,
 } from './nodes';
-import { addToCleanupQueue, scheduleIfPending } from './cleanup';
+import { addToCleanupQueue } from './cleanup';
 import { pull } from './pull';
+import { scheduleIfPending } from './schedule';
 
 /**
  * Brings `node` up to date, adds a retain to the head of its retain list, and
  * returns the retain. A retained node keeps its value and its edges to its
  * dependencies until its last retain is released. A retain with an
- * `onChange` makes the node observed.
+ * `onChange` gives the node a callback.
  *
  * Guarantee: the flush calls `onChange` with the node's value once for each
  * update or outermost batch that changed the node's value, after the flush has
@@ -41,7 +41,7 @@ export function retainDerivedNode<TValue>(
 ): Retain<TValue> {
   const mutableNode = node as MutableDerivedNode<TValue>;
   // Internal invariant: retaining brings the node up to date, so it is `CLEAN`
-  // when it becomes observed.
+  // when its first retain with an `onChange` gives it a callback.
   pull(mutableNode);
   const head = mutableNode.firstRetain;
   const retainFields: Omit<MutableRetain<TValue>, keyof Retain<TValue>> = {
@@ -56,7 +56,7 @@ export function retainDerivedNode<TValue>(
   }
   mutableNode.firstRetain = retain;
   if (onChange !== undefined) {
-    observe(mutableNode);
+    mutableNode.evaluation = 1 satisfies typeof HAS_CALLBACK;
   }
   // Internal invariant: by the contract, a retain is an outermost operation.
   scheduleIfPending();
@@ -64,33 +64,38 @@ export function retainDerivedNode<TValue>(
 }
 
 /**
- * Releases `retain`. A release that leaves the node unneeded and not
- * `UNCOMPUTED` puts the node on the cleanup queue. The node keeps its value and
- * its edges until a disposal, or the marking of a write, reaches it.
+ * Releases `retain`. A release that leaves the node unneeded puts the node on
+ * the cleanup queue. The node keeps its value and its edges until a disposal,
+ * or the marking of a write, reaches it.
  *
  * Contract: called once per retain, outside computations and `onChange`
  * callbacks.
  */
 export function releaseRetain<TValue>(retain: Retain<TValue>): void {
   const mutableRetain = retain as MutableRetain<TValue>;
-  const mutableNode = mutableRetain.node;
+  const mutableNode = mutableRetain.node!;
+  mutableRetain.node = undefined;
   const previous = mutableRetain.previous;
   const next = mutableRetain.next;
   if (previous === undefined) {
     mutableNode.firstRetain = next;
   } else {
     previous.next = next;
+    mutableRetain.previous = undefined;
   }
   if (next !== undefined) {
     next.previous = previous;
+    mutableRetain.next = undefined;
   }
   if (mutableRetain.onChange !== undefined) {
-    unobserveIfLast(mutableNode);
+    mutableRetain.onChange = undefined;
+    clearCallbackIfLast(mutableNode);
   }
+  // Internal invariant: a retained node is not `UNCOMPUTED`. Retaining pulled
+  // it, and no disposal reaches a node with a retain.
   if (
     mutableNode.firstRetain === undefined &&
-    mutableNode.firstDependent === undefined &&
-    mutableNode.status !== UNCOMPUTED
+    mutableNode.firstDependent === undefined
   ) {
     addToCleanupQueue(mutableNode);
   }
@@ -99,9 +104,9 @@ export function releaseRetain<TValue>(retain: Retain<TValue>): void {
 
 /**
  * Top-level read of `node`: brings `node` up to date and returns its value. A
- * recompute links edges as in a tracked read. A node left unneeded and not
- * `UNCOMPUTED` goes on the cleanup queue, so the scheduler can dispose it and
- * each dependency that its disposal leaves unneeded.
+ * recompute links edges as in a tracked read. A node left unneeded goes on the
+ * cleanup queue, so the scheduler can dispose it and each dependency that its
+ * disposal leaves unneeded.
  *
  * Contract: called outside computations and write batch bodies. Inside an
  * `onChange`, it is allowed.
@@ -109,10 +114,10 @@ export function releaseRetain<TValue>(retain: Retain<TValue>): void {
 export function readDerivedNode<TValue>(node: DerivedNode<TValue>): TValue {
   const mutableNode = node as MutableDerivedNode<TValue>;
   const value = pull(mutableNode);
+  // Internal invariant: `pull` leaves the node `CLEAN`.
   if (
     mutableNode.firstRetain === undefined &&
-    mutableNode.firstDependent === undefined &&
-    mutableNode.status !== UNCOMPUTED
+    mutableNode.firstDependent === undefined
   ) {
     addToCleanupQueue(mutableNode);
   }
@@ -120,25 +125,25 @@ export function readDerivedNode<TValue>(node: DerivedNode<TValue>): TValue {
   return value;
 }
 
-function observe(node: MutableDerivedNode<unknown>): void {
-  node.evaluation = OBSERVED;
-}
-
 /**
- * Internal invariant: a node that stops being observed while `DIRTY` or
- * `MAYBE_DIRTY` has no `CLEAN` dependents, and its dependents may be marked
- * only beyond it, waiting for its refresh to put the observed nodes among them
- * on the flush queue. Marking from the node in line marks them in line, as the
- * dependents of a lazy node that is not `CLEAN` must be, and puts those
- * observed nodes on the flush queue. A node that becomes observed was brought
+ * Internal invariant: a node that loses its last callback while `DIRTY` or
+ * `MAYBE_DIRTY` has no `CLEAN` dependents, and its dependents may be
+ * `MAYBE_DIRTY` with `MARKED_BEYOND`, waiting for its refresh to put the
+ * nodes with callbacks among them on the flush queue. The walk through lazy nodes
+ * from the node clears that bit on them, as the dependents of a lazy node that
+ * is `DIRTY` or `MAYBE_DIRTY` require, and puts those nodes with callbacks on the
+ * flush queue. A node that gets a callback was brought
  * up to date first, so it is `CLEAN`.
  */
-function unobserveIfLast(node: MutableDerivedNode<unknown>): void {
+function clearCallbackIfLast(node: MutableDerivedNode<unknown>): void {
   if (hasOnChangeRetain(node)) {
     return;
   }
-  node.evaluation = UNOBSERVED;
-  if (node.status === DIRTY || node.status === MAYBE_DIRTY) {
+  node.evaluation = 0 satisfies typeof NO_CALLBACK;
+  if (
+    node.status === (1 satisfies typeof DIRTY) ||
+    node.status === (2 satisfies typeof MAYBE_DIRTY)
+  ) {
     flushOrQueue(
       markMaybeDirtyQueue(currentBatchQueue(), node, undefined, undefined),
     );

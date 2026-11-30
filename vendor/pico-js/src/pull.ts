@@ -1,22 +1,28 @@
 import { markFromChange, markMaybeDirtyDependentsDirty } from './marking';
 import {
-  BEYOND_DONE,
-  MAYBE_DIRTY,
-  CLEAN,
-  DEPENDENTS_NOT_NECESSARILY_ALL_DIRTY,
-  DIRTY,
-  OBSERVED,
-  ON_CHANGE_QUEUED,
-  UNCOMPUTED,
+  type MAYBE_DIRTY,
+  type CLEAN,
+  type DEPENDENTS_NOT_NECESSARILY_ALL_DIRTY,
+  type DIRTY,
+  type HAS_CALLBACK,
+  type UNCOMPUTED,
   type CallingNode,
   type DerivedNode,
   type MutableDerivedNode,
   type MutableEdge,
   type MutableSourceNode,
+  type SourceDependents,
   type SourceNode,
 } from './nodes';
 import { addToCleanupQueue } from './cleanup';
-import { linkEdge, unlinkAll, unlinkEdge } from './edges';
+import {
+  linkDerivedEdge,
+  linkSourceEdge,
+  moveBeforeBeyondStop,
+  unlinkAllSources,
+  unlinkDerivedEdge,
+  unlinkSourceEdge,
+} from './edges';
 
 /**
  * Returns the value of `source` and records it as a dependency of
@@ -33,7 +39,8 @@ export function readSource<TValue>(
   // A write records that every node in the source's dependents list is
   // `DIRTY`, so the next write skips marking. The calling node is `CLEAN` in
   // that list once this computation finishes, so the read clears the record.
-  mutableSource.dependentsStatus = DEPENDENTS_NOT_NECESSARILY_ALL_DIRTY;
+  mutableSource.dependentsStatus =
+    0 satisfies typeof DEPENDENTS_NOT_NECESSARILY_ALL_DIRTY;
   const last = mutableCallingNode.lastSourceDependency;
   const next =
     last === undefined
@@ -41,20 +48,20 @@ export function readSource<TValue>(
       : last.nextDependency;
   if (next !== undefined) {
     if (next.dependency !== mutableSource) {
-      unlinkEdge(next);
+      unlinkSourceEdge(next);
       next.dependency = mutableSource;
-      linkEdge(next);
+      linkSourceEdge(next);
     }
     mutableCallingNode.lastSourceDependency = next;
   } else if (last === undefined || last.dependency !== mutableSource) {
-    const edge: MutableEdge<MutableSourceNode<unknown>> = {
+    const edge: MutableEdge<SourceDependents> = {
       dependency: mutableSource,
       dependent: mutableCallingNode,
       nextDependency: undefined,
       previousDependent: undefined,
       nextDependent: undefined,
     };
-    linkEdge(edge);
+    linkSourceEdge(edge);
     if (last === undefined) {
       mutableCallingNode.firstSourceDependency = edge;
     } else {
@@ -78,12 +85,6 @@ export function readDerived<TValue>(
   const mutableCallingNode = callingNode as MutableDerivedNode<unknown>;
   const mutableNode = node as MutableDerivedNode<TValue>;
   const value = pull(mutableNode);
-  // The calling node becomes `CLEAN` when its computation returns, and may be
-  // a new dependent of `node`.
-  const flags = mutableNode.flags;
-  if ((flags & BEYOND_DONE) !== 0) {
-    mutableNode.flags = flags & ~BEYOND_DONE;
-  }
   const last = mutableCallingNode.lastDerivedDependency;
   const next =
     last === undefined
@@ -92,15 +93,19 @@ export function readDerived<TValue>(
   if (next !== undefined) {
     if (next.dependency !== mutableNode) {
       const previousDependency = next.dependency;
-      unlinkEdge(next);
+      unlinkDerivedEdge(next);
       next.dependency = mutableNode;
-      linkEdge(next);
+      linkDerivedEdge(next);
       if (
         previousDependency.firstDependent === undefined &&
         previousDependency.firstRetain === undefined
       ) {
         addToCleanupQueue(previousDependency);
       }
+    } else if (mutableNode.beyondStop !== undefined) {
+      // The calling node becomes `CLEAN` when its computation returns, so its
+      // reused edge must lie strictly before `beyondStop`.
+      moveBeforeBeyondStop(next);
     }
     mutableCallingNode.lastDerivedDependency = next;
   } else if (last === undefined || last.dependency !== mutableNode) {
@@ -111,7 +116,7 @@ export function readDerived<TValue>(
       previousDependent: undefined,
       nextDependent: undefined,
     };
-    linkEdge(edge);
+    linkDerivedEdge(edge);
     if (last === undefined) {
       mutableCallingNode.firstDerivedDependency = edge;
     } else {
@@ -123,47 +128,51 @@ export function readDerived<TValue>(
 }
 
 /**
- * Guarantee: a pull of an observed `DIRTY` or `MAYBE_DIRTY` node during the
+ * Guarantee: a pull of a `DIRTY` or `MAYBE_DIRTY` node with a callback during the
  * refreshes of the running flush refreshes it at once, so the reader sees its
  * new value, and its `onChange` runs in the flush after every node on the
  * flush queue is refreshed.
  */
 export function pull<TValue>(node: MutableDerivedNode<TValue>): TValue {
   switch (node.status) {
-    case CLEAN:
+    case 3 satisfies typeof CLEAN:
       return node.value;
-    case DIRTY:
-      return node.evaluation === OBSERVED
-        ? pullObserved(node)
+    case 1 satisfies typeof DIRTY:
+      return node.evaluation === (1 satisfies typeof HAS_CALLBACK)
+        ? pullWithCallback(node)
         : recompute(node);
-    case MAYBE_DIRTY:
-      return node.evaluation === OBSERVED
-        ? pullObserved(node)
+    case 2 satisfies typeof MAYBE_DIRTY:
+      return node.evaluation === (1 satisfies typeof HAS_CALLBACK)
+        ? pullWithCallback(node)
         : pullMaybeDirty(node);
-    case UNCOMPUTED:
+    case 0 satisfies typeof UNCOMPUTED:
       return computeFirst(node);
   }
 }
 
 function pullMaybeDirty<TValue>(node: MutableDerivedNode<TValue>): TValue {
-  return verify(node) === DIRTY ? recompute(node) : node.value;
+  return verify(node) === (1 satisfies typeof DIRTY)
+    ? recompute(node)
+    : node.value;
 }
 
 /**
  * Internal invariant: no pull runs in a batch body, because a computation runs
  * only in a flush or in a top-level read or retain, and neither of those runs
- * in a batch body (their contracts). Outside the refreshes of a flush, an
- * observed node that is not `CLEAN` is on no flush queue. Marking left it
- * `MAYBE_DIRTY` beyond an observed node that kept its value. A pull brings it
- * up to date as a lazy node.
+ * in a batch body (their contracts). Outside the refreshes of a flush, a
+ * node with a callback that is not `CLEAN` is on no flush queue. Marking left it
+ * `MAYBE_DIRTY` with `MARKED_BEYOND` above a node with a callback that kept its
+ * value. A pull brings it up to date as a lazy node.
  */
-function pullObserved<TValue>(node: MutableDerivedNode<TValue>): TValue {
+function pullWithCallback<TValue>(node: MutableDerivedNode<TValue>): TValue {
   const queue = refreshQueue;
   if (queue !== undefined) {
-    refreshQueued(queue, node as unknown as MutableDerivedNode<unknown>);
+    refreshQueued(queue, node);
     return node.value;
   }
-  return node.status === DIRTY ? recompute(node) : pullMaybeDirty(node);
+  return node.status === (1 satisfies typeof DIRTY)
+    ? recompute(node)
+    : pullMaybeDirty(node);
 }
 
 function verify(
@@ -175,14 +184,14 @@ function verify(
   while (true) {
     if (edge !== undefined) {
       const dependency = edge.dependency;
-      // `node` may become `CLEAN` with this edge kept.
-      const flags = dependency.flags;
-      if ((flags & BEYOND_DONE) !== 0) {
-        dependency.flags = flags & ~BEYOND_DONE;
+      // `node` may become `CLEAN` with this edge kept, so this edge must lie
+      // strictly before `dependency.beyondStop`.
+      if (dependency.beyondStop !== undefined) {
+        moveBeforeBeyondStop(edge);
       }
       if (
-        dependency.status === MAYBE_DIRTY &&
-        dependency.evaluation !== OBSERVED
+        dependency.status === (2 satisfies typeof MAYBE_DIRTY) &&
+        dependency.evaluation !== (1 satisfies typeof HAS_CALLBACK)
       ) {
         // Internal invariant: a dependency with one dependent has one edge back
         // to that dependent, so only an edge into a dependency with several
@@ -197,33 +206,41 @@ function verify(
         edge = dependency.firstDerivedDependency;
         continue;
       }
-      pull(dependency);
-      if (node.status !== DIRTY) {
+      // A `CLEAN` dependency is up to date, and its pull would only return its
+      // value.
+      if (dependency.status !== (3 satisfies typeof CLEAN)) {
+        pull(dependency);
+      }
+      if (node.status !== (1 satisfies typeof DIRTY)) {
         edge = edge.nextDependency;
         continue;
       }
       if (node === root) {
-        return DIRTY;
+        return 1 satisfies typeof DIRTY;
       }
       recompute(node);
     } else {
       // Internal invariant: a write to a source dependency of a `MAYBE_DIRTY` node
       // makes the node `DIRTY`, so a `MAYBE_DIRTY` node whose derived dependencies are
       // all unchanged becomes `CLEAN`.
-      node.status = CLEAN;
+      node.status = 3 satisfies typeof CLEAN;
     }
     while (true) {
       if (node === root) {
-        return CLEAN;
+        return 3 satisfies typeof CLEAN;
       }
-      const only = node.firstDependent!;
-      edge = only.nextDependent === undefined ? only : verifyStack!.pop()!;
+      edge =
+        verifyStack !== undefined &&
+        verifyStack.length > 0 &&
+        verifyStack[verifyStack.length - 1]!.dependency === node
+          ? verifyStack.pop()!
+          : node.firstDependent!;
       node = edge.dependent;
-      if (node.status !== DIRTY) {
+      if (node.status !== (1 satisfies typeof DIRTY)) {
         break;
       }
       if (node === root) {
-        return DIRTY;
+        return 1 satisfies typeof DIRTY;
       }
       recompute(node);
     }
@@ -232,7 +249,7 @@ function verify(
 }
 
 /**
- * The flush queue that a pull of an observed node that is not `CLEAN`
+ * The flush queue that a pull of a node with a callback that is not `CLEAN`
  * refreshes the node into: the running flush's during its refreshes.
  * `undefined` otherwise.
  */
@@ -243,8 +260,10 @@ let refreshQueue: Array<MutableDerivedNode<unknown>> | undefined;
  * writes or ends a batch. One module-level array therefore serves every
  * flush. The flush clears each entry of the array before it calls the
  * `onChange` callbacks of the entry's node, and `changedCount` is 0 outside a
- * flush. The list has no duplicates, because a node on it has the bit
- * `ON_CHANGE_QUEUED`.
+ * flush. The list has no duplicates: a refresh that changes a node's value
+ * leaves the node `CLEAN`, every node below it is `CLEAN` by C, and no write
+ * runs during a flush, so no later refresh of the same flush finds the node
+ * out of `CLEAN`.
  */
 const changedNodes: Array<MutableDerivedNode<unknown> | undefined> = [];
 let changedCount = 0;
@@ -257,34 +276,26 @@ let changedCount = 0;
  * takes the node out of `CLEAN`, and a pull refreshes a node on the flush
  * queue at once. A node is on the flush queue twice when a recompute made it
  * `CLEAN` after its first entry and a later marking put it there again, and
- * `refreshObserved` skips the later entry because the node is `CLEAN`.
+ * `refreshWithCallback` skips the later entry because the node is `CLEAN`.
  */
 export function refreshFlushQueue(
-  observedNodes: Array<MutableDerivedNode<unknown>>,
+  flushQueue: Array<MutableDerivedNode<unknown>>,
 ): void {
-  refreshQueue = observedNodes;
+  refreshQueue = flushQueue;
   // An index walks the array, because a refresh appends to it during the
   // walk.
-  let index = 0;
-  while (true) {
-    const node = observedNodes[index];
-    if (node === undefined) {
-      break;
-    }
-    index += 1;
-    refreshQueued(observedNodes, node);
+  for (let index = 0; index < flushQueue.length; index += 1) {
+    refreshQueued(flushQueue, flushQueue[index]!);
   }
   refreshQueue = undefined;
 }
 
-/** Refreshes `node` and records it for its `onChange` if its value changed. */
 function refreshQueued(
-  observedNodes: Array<MutableDerivedNode<unknown>>,
+  flushQueue: Array<MutableDerivedNode<unknown>>,
   node: MutableDerivedNode<unknown>,
 ): void {
-  const result = refreshObserved(observedNodes, node);
-  if (result === CHANGED && (node.flags & ON_CHANGE_QUEUED) === 0) {
-    node.flags |= ON_CHANGE_QUEUED;
+  const result = refreshWithCallback(flushQueue, node);
+  if (result === (0 satisfies typeof CHANGED)) {
     changedNodes[changedCount] = node;
     changedCount += 1;
   }
@@ -298,7 +309,6 @@ export function callOnChanges(): void {
   for (let index = 0; index < changedCount; index += 1) {
     const node = changedNodes[index]!;
     changedNodes[index] = undefined;
-    node.flags &= ~ON_CHANGE_QUEUED;
     // Contract: no computation or `onChange` retains or releases, so the
     // retain list is the one the node had when the refresh changed its value.
     const value = node.value;
@@ -319,62 +329,67 @@ const UNCHANGED = 1;
 type RefreshResult = typeof CHANGED | typeof UNCHANGED;
 
 /**
- * Internal invariant: a node that stopped being observed
+ * Internal invariant: a node that lost its last callback
  * after marking put it on the flush queue is skipped by the flush. The node
  * stays `DIRTY` or `MAYBE_DIRTY`, and the drop marked its dependents, so a
  * tracked read or a top-level read recomputes the node as a lazy node.
  */
-function refreshObserved(
-  observedNodes: Array<MutableDerivedNode<unknown>>,
+function refreshWithCallback(
+  flushQueue: Array<MutableDerivedNode<unknown>>,
   node: MutableDerivedNode<unknown>,
 ): RefreshResult {
-  if (node.evaluation !== OBSERVED) {
-    return UNCHANGED;
+  if (node.evaluation !== (1 satisfies typeof HAS_CALLBACK)) {
+    return 1 satisfies typeof UNCHANGED;
   }
   switch (node.status) {
-    case DIRTY:
-      return recomputeObserved(observedNodes, node);
-    case MAYBE_DIRTY:
-      return verify(node) === DIRTY
-        ? recomputeObserved(observedNodes, node)
-        : UNCHANGED;
+    case 1 satisfies typeof DIRTY:
+      return recomputeWithCallback(flushQueue, node);
+    case 2 satisfies typeof MAYBE_DIRTY:
+      return verify(node) === (1 satisfies typeof DIRTY)
+        ? recomputeWithCallback(flushQueue, node)
+        : (1 satisfies typeof UNCHANGED);
     // Internal invariant: a `CLEAN` node on the flush queue was recomputed after
     // marking put it there, by a pull or by an earlier entry of the same node.
-    // An `UNCOMPUTED` node was disposed after marking put it on the flush queue,
-    // and recomputing it would link its edges again.
-    case CLEAN:
-    case UNCOMPUTED:
-      return UNCHANGED;
+    // A node that reaches this switch has a callback, so it is retained and never
+    // `UNCOMPUTED`.
+    case 3 satisfies typeof CLEAN:
+    case 0 satisfies typeof UNCOMPUTED:
+      return 1 satisfies typeof UNCHANGED;
   }
 }
 
 /**
- * Internal invariant: the dependents of an observed node on the flush queue
+ * Internal invariant: the dependents of a node with a callback on the flush queue
  * are not `CLEAN`, and marking left some of them `MAYBE_DIRTY` with
  * `MARKED_BEYOND`, so a changed value marks them through `markFromChange`,
- * which marks them in line and puts each observed node it marks on the flush
- * queue the flush is walking.
+ * which clears that bit on them and puts each node with a callback it marks on the
+ * flush queue that the flush is walking.
  */
-function recomputeObserved(
-  observedNodes: Array<MutableDerivedNode<unknown>>,
+function recomputeWithCallback(
+  flushQueue: Array<MutableDerivedNode<unknown>>,
   node: MutableDerivedNode<unknown>,
 ): RefreshResult {
   const previous = node.value;
   const value = rerun(node, previous);
   if (value === previous) {
-    return UNCHANGED;
+    return 1 satisfies typeof UNCHANGED;
   }
   node.value = value;
   if (node.firstDependent !== undefined) {
-    markFromChange(observedNodes, node);
+    markFromChange(flushQueue, node);
   }
-  return CHANGED;
+  return 0 satisfies typeof CHANGED;
 }
 
+/**
+ * Internal invariant: an `UNCOMPUTED` node has empty dependency lists and both
+ * cursors `undefined`, and only the reads of its own computation append to its
+ * lists, so each cursor ends at the tail of its list and `trim` would unlink
+ * nothing.
+ */
 function computeFirst<TValue>(node: MutableDerivedNode<TValue>): TValue {
   const value = node.computation(node, undefined);
-  trim(node);
-  node.status = CLEAN;
+  node.status = 3 satisfies typeof CLEAN;
   node.value = value;
   return value;
 }
@@ -386,7 +401,7 @@ function recompute<TValue>(node: MutableDerivedNode<TValue>): TValue {
     return previous;
   }
   node.value = value;
-  // Internal invariant: the dependents of a lazy node, and of an observed node
+  // Internal invariant: the dependents of a lazy node, and of a node with a callback
   // on no flush queue, are already `MAYBE_DIRTY` or `DIRTY`. A `MAYBE_DIRTY` dependent
   // now has a dependency whose value changed, so markMaybeDirtyDependentsDirty
   // makes that dependent `DIRTY`.
@@ -402,17 +417,20 @@ function rerun<TValue>(
   node.lastDerivedDependency = undefined;
   const value = node.computation(node, previous);
   trim(node);
-  node.status = CLEAN;
+  node.status = 3 satisfies typeof CLEAN;
   return value;
 }
 
 function trim(node: MutableDerivedNode<unknown>): void {
   const lastSource = node.lastSourceDependency;
   if (lastSource === undefined) {
-    unlinkAll(node.firstSourceDependency);
-    node.firstSourceDependency = undefined;
+    const first = node.firstSourceDependency;
+    if (first !== undefined) {
+      unlinkAllSources(first);
+      node.firstSourceDependency = undefined;
+    }
   } else if (lastSource.nextDependency !== undefined) {
-    unlinkAll(lastSource.nextDependency);
+    unlinkAllSources(lastSource.nextDependency);
     lastSource.nextDependency = undefined;
   }
   const lastDerived = node.lastDerivedDependency;
@@ -431,7 +449,7 @@ function trim(node: MutableDerivedNode<unknown>): void {
 function unlinkDropped(first: MutableEdge<MutableDerivedNode<unknown>>): void {
   let edge: MutableEdge<MutableDerivedNode<unknown>> | undefined = first;
   while (edge !== undefined) {
-    unlinkEdge(edge);
+    unlinkDerivedEdge(edge);
     const dependency = edge.dependency;
     if (
       dependency.firstDependent === undefined &&

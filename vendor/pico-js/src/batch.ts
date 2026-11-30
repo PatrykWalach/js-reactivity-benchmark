@@ -5,7 +5,9 @@ import type {
   SourceNode,
 } from './nodes';
 import { callOnChanges, refreshFlushQueue } from './pull';
-import { disposeMarked, scheduleIfPending } from './cleanup';
+import { disposeMarked } from './cleanup';
+import { scheduleIfPending } from './schedule';
+import { incrementUpdateCount } from './update-counter';
 
 let batchDepth = 0;
 
@@ -21,11 +23,11 @@ const FLUSH_RUNNING = 1;
 
 type FlushState = typeof FLUSH_IDLE | typeof FLUSH_RUNNING;
 
-let flushState: FlushState = FLUSH_IDLE;
+let flushState: FlushState = 0 satisfies typeof FLUSH_IDLE;
 
 /**
  * Opens a batch. Each write until the matching `endWriteBatch` marks at once, and
- * the flush of the outermost batch refreshes the observed nodes. A
+ * the flush of the outermost batch refreshes the nodes with callbacks. A
  * nested batch joins the open batch.
  *
  * Contract: each `startWriteBatch` is matched by one `endWriteBatch`, called outside
@@ -51,7 +53,7 @@ export function endWriteBatch(): void {
     batchQueue = undefined;
     flushOrDisposeMarked(queue);
   }
-  scheduleIfOutermost();
+  endUpdate();
 }
 
 /**
@@ -69,7 +71,7 @@ export function writeSource<TValue>(
     return;
   }
   flushOrQueue(markDirtyQueue(currentBatchQueue(), first));
-  scheduleIfOutermost();
+  endUpdate();
 }
 
 export function currentBatchQueue():
@@ -109,7 +111,7 @@ function flushOrDisposeMarked(
  * only nesting of operations outside a batch, and the flush state covers it.
  */
 export function scheduleIfOutermost(): void {
-  if (batchDepth === 0 && flushState === FLUSH_IDLE) {
+  if (batchDepth === 0 && flushState === (0 satisfies typeof FLUSH_IDLE)) {
     scheduleIfPending();
   }
 }
@@ -119,7 +121,20 @@ export function scheduleIfOutermost(): void {
  * (its contract), so only the flush state decides whether it is outermost.
  */
 export function scheduleIfNotFlushing(): void {
-  if (flushState === FLUSH_IDLE) {
+  if (flushState === (0 satisfies typeof FLUSH_IDLE)) {
+    scheduleIfPending();
+  }
+}
+
+/**
+ * `scheduleIfOutermost` for `writeSource` and `endWriteBatch`, which also counts
+ * the update when it is outermost. A `writeSource` that returns before marking,
+ * because its source has no dependents or no computation read it since its
+ * last write, is not counted, as it does not call `schedule`.
+ */
+function endUpdate(): void {
+  if (batchDepth === 0 && flushState === (0 satisfies typeof FLUSH_IDLE)) {
+    incrementUpdateCount();
     scheduleIfPending();
   }
 }
@@ -132,12 +147,12 @@ export function scheduleIfNotFlushing(): void {
  * Internal invariant: an `onChange` writes nothing, so it puts no node on the
  * flush queue and no node on the marked-unneeded list.
  */
-function flush(observedNodes: Array<MutableDerivedNode<unknown>>): void {
-  flushState = FLUSH_RUNNING;
-  refreshFlushQueue(observedNodes);
+function flush(flushQueue: Array<MutableDerivedNode<unknown>>): void {
+  flushState = 1 satisfies typeof FLUSH_RUNNING;
+  refreshFlushQueue(flushQueue);
   if (markedUnneededCount > 0) {
     disposeMarked();
   }
   callOnChanges();
-  flushState = FLUSH_IDLE;
+  flushState = 0 satisfies typeof FLUSH_IDLE;
 }

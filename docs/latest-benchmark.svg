@@ -4,68 +4,68 @@
   <desc id="desc">Average time across 578 benchmark measurements. Bars interpolate from green for fastest to red for slowest.</desc>
   <rect width="100%" height="100%" fill="white" />
   <text x="900" y="55" text-anchor="middle" fill="#333" font-size="40" font-family="system-ui, sans-serif">JavaScript Framework Benchmark Times (Fastest to Slowest)</text>
-  <text x="900" y="88" text-anchor="middle" fill="#666" font-size="20" font-family="system-ui, sans-serif">Arithmetic mean across 578 measurements · 2026-11-28 · lower is better</text>
+  <text x="900" y="88" text-anchor="middle" fill="#666" font-size="20" font-family="system-ui, sans-serif">Arithmetic mean across 578 measurements · 2026-11-30 · lower is better</text>
   <line x1="390" y1="96" x2="390" y2="1284" stroke="#c8c8c8" stroke-dasharray="6 6" />
 <text x="390" y="1335" text-anchor="middle" fill="#333" font-size="24">0</text>
 <line x1="720" y1="96" x2="720" y2="1284" stroke="#c8c8c8" stroke-dasharray="6 6" />
-<text x="720" y="1335" text-anchor="middle" fill="#333" font-size="24">159</text>
+<text x="720" y="1335" text-anchor="middle" fill="#333" font-size="24">155</text>
 <line x1="1050" y1="96" x2="1050" y2="1284" stroke="#c8c8c8" stroke-dasharray="6 6" />
-<text x="1050" y="1335" text-anchor="middle" fill="#333" font-size="24">317</text>
+<text x="1050" y="1335" text-anchor="middle" fill="#333" font-size="24">310</text>
 <line x1="1380" y1="96" x2="1380" y2="1284" stroke="#c8c8c8" stroke-dasharray="6 6" />
-<text x="1380" y="1335" text-anchor="middle" fill="#333" font-size="24">476</text>
+<text x="1380" y="1335" text-anchor="middle" fill="#333" font-size="24">465</text>
 <line x1="1710" y1="96" x2="1710" y2="1284" stroke="#c8c8c8" stroke-dasharray="6 6" />
-<text x="1710" y="1335" text-anchor="middle" fill="#333" font-size="24">635</text>
+<text x="1710" y="1335" text-anchor="middle" fill="#333" font-size="24">620</text>
   <text x="372" y="154" text-anchor="end" fill="#222" font-size="28">alien-signals</text>
-<rect x="390" y="128" width="104.16631826258623" height="52" rx="2" fill="rgb(20,150,20)" />
-<text x="506.16631826258623" y="154" text-anchor="start" fill="#222" font-size="22">50.1 ms</text>
+<rect x="390" y="128" width="105.84814435931042" height="52" rx="2" fill="rgb(20,150,20)" />
+<text x="507.8481443593104" y="154" text-anchor="start" fill="#222" font-size="22">49.8 ms</text>
 <text x="372" y="222" text-anchor="end" fill="#222" font-size="28">pico-js</text>
-<rect x="390" y="196" width="108.3753999226762" height="52" rx="2" fill="rgb(35,141,20)" />
-<text x="510.3753999226762" y="222" text-anchor="start" fill="#222" font-size="22">52.1 ms</text>
+<rect x="390" y="196" width="105.93540932168086" height="52" rx="2" fill="rgb(35,141,20)" />
+<text x="507.9354093216809" y="222" text-anchor="start" fill="#222" font-size="22">49.8 ms</text>
 <text x="372" y="290" text-anchor="end" fill="#222" font-size="28">Preact Signals</text>
-<rect x="390" y="264" width="130.29232517277046" height="52" rx="2" fill="rgb(49,131,20)" />
-<text x="532.2923251727705" y="290" text-anchor="start" fill="#222" font-size="22">62.7 ms</text>
+<rect x="390" y="264" width="127.64569425619004" height="52" rx="2" fill="rgb(49,131,20)" />
+<text x="529.64569425619" y="290" text-anchor="start" fill="#222" font-size="22">60.0 ms</text>
 <text x="372" y="358" text-anchor="end" fill="#222" font-size="28">@pravosleva/reactive-engine</text>
-<rect x="390" y="332" width="166.28355660589452" height="52" rx="2" fill="rgb(64,122,20)" />
-<text x="568.2835566058945" y="358" text-anchor="start" fill="#222" font-size="22">80.0 ms</text>
+<rect x="390" y="332" width="161.04854554627423" height="52" rx="2" fill="rgb(64,122,20)" />
+<text x="563.0485455462742" y="358" text-anchor="start" fill="#222" font-size="22">75.7 ms</text>
 <text x="372" y="426" text-anchor="end" fill="#222" font-size="28">@vue/reactivity</text>
-<rect x="390" y="400" width="172.50766079362364" height="52" rx="2" fill="rgb(79,113,20)" />
-<text x="574.5076607936237" y="426" text-anchor="start" fill="#222" font-size="22">83.0 ms</text>
+<rect x="390" y="400" width="171.07534353582076" height="52" rx="2" fill="rgb(79,113,20)" />
+<text x="573.0753435358208" y="426" text-anchor="start" fill="#222" font-size="22">80.4 ms</text>
 <text x="372" y="494" text-anchor="end" fill="#222" font-size="28">Oby</text>
-<rect x="390" y="468" width="206.0339146372702" height="52" rx="2" fill="rgb(93,103,20)" />
-<text x="608.0339146372702" y="494" text-anchor="start" fill="#222" font-size="22">99.1 ms</text>
+<rect x="390" y="468" width="210.03555125964445" height="52" rx="2" fill="rgb(93,103,20)" />
+<text x="612.0355512596444" y="494" text-anchor="start" fill="#222" font-size="22">98.7 ms</text>
 <text x="372" y="562" text-anchor="end" fill="#222" font-size="28">@amadeus-it-group/tansu</text>
-<rect x="390" y="536" width="216.74783394196976" height="52" rx="2" fill="rgb(108,94,20)" />
-<text x="618.7478339419697" y="562" text-anchor="start" fill="#222" font-size="22">104.2 ms</text>
+<rect x="390" y="536" width="216.24629361807627" height="52" rx="2" fill="rgb(108,94,20)" />
+<text x="618.2462936180763" y="562" text-anchor="start" fill="#222" font-size="22">101.6 ms</text>
 <text x="372" y="630" text-anchor="end" fill="#222" font-size="28">Pota</text>
-<rect x="390" y="604" width="236.58558142238925" height="52" rx="2" fill="rgb(123,84,20)" />
-<text x="638.5855814223893" y="630" text-anchor="start" fill="#222" font-size="22">113.8 ms</text>
-<text x="372" y="698" text-anchor="end" fill="#222" font-size="28">$mol_wire</text>
-<rect x="390" y="672" width="256.3407544834769" height="52" rx="2" fill="rgb(138,75,20)" />
-<text x="658.340754483477" y="698" text-anchor="start" fill="#222" font-size="22">123.3 ms</text>
-<text x="372" y="766" text-anchor="end" fill="#222" font-size="28">uSignal</text>
-<rect x="390" y="740" width="267.6503128011174" height="52" rx="2" fill="rgb(152,66,20)" />
-<text x="669.6503128011175" y="766" text-anchor="start" fill="#222" font-size="22">128.7 ms</text>
+<rect x="390" y="604" width="244.83600604931874" height="52" rx="2" fill="rgb(123,84,20)" />
+<text x="646.8360060493187" y="630" text-anchor="start" fill="#222" font-size="22">115.1 ms</text>
+<text x="372" y="698" text-anchor="end" fill="#222" font-size="28">uSignal</text>
+<rect x="390" y="672" width="261.04735939976945" height="52" rx="2" fill="rgb(138,75,20)" />
+<text x="663.0473593997694" y="698" text-anchor="start" fill="#222" font-size="22">122.7 ms</text>
+<text x="372" y="766" text-anchor="end" fill="#222" font-size="28">$mol_wire</text>
+<rect x="390" y="740" width="275.1203081872375" height="52" rx="2" fill="rgb(152,66,20)" />
+<text x="677.1203081872375" y="766" text-anchor="start" fill="#222" font-size="22">129.3 ms</text>
 <text x="372" y="834" text-anchor="end" fill="#222" font-size="28">@angular/signals</text>
-<rect x="390" y="808" width="272.7881013663869" height="52" rx="2" fill="rgb(167,56,20)" />
-<text x="674.7881013663869" y="834" text-anchor="start" fill="#222" font-size="22">131.2 ms</text>
+<rect x="390" y="808" width="288.94420830359536" height="52" rx="2" fill="rgb(167,56,20)" />
+<text x="690.9442083035954" y="834" text-anchor="start" fill="#222" font-size="22">135.8 ms</text>
 <text x="372" y="902" text-anchor="end" fill="#222" font-size="28">MobX</text>
-<rect x="390" y="876" width="296.6639966278207" height="52" rx="2" fill="rgb(182,47,20)" />
-<text x="698.6639966278208" y="902" text-anchor="start" fill="#222" font-size="22">142.7 ms</text>
+<rect x="390" y="876" width="310.88697245414835" height="52" rx="2" fill="rgb(182,47,20)" />
+<text x="712.8869724541483" y="902" text-anchor="start" fill="#222" font-size="22">146.1 ms</text>
 <text x="372" y="970" text-anchor="end" fill="#222" font-size="28">x-reactivity</text>
-<rect x="390" y="944" width="364.0353114100568" height="52" rx="2" fill="rgb(196,38,20)" />
-<text x="766.0353114100568" y="970" text-anchor="start" fill="#222" font-size="22">175.1 ms</text>
+<rect x="390" y="944" width="400.85010288524427" height="52" rx="2" fill="rgb(196,38,20)" />
+<text x="802.8501028852443" y="970" text-anchor="start" fill="#222" font-size="22">188.4 ms</text>
 <text x="372" y="1038" text-anchor="end" fill="#222" font-size="28">SolidJS</text>
-<rect x="390" y="1012" width="392.1861497324696" height="52" rx="2" fill="rgb(211,28,20)" />
-<text x="794.1861497324696" y="1038" text-anchor="start" fill="#222" font-size="22">188.6 ms</text>
+<rect x="390" y="1012" width="400.8663407009156" height="52" rx="2" fill="rgb(211,28,20)" />
+<text x="802.8663407009155" y="1038" text-anchor="start" fill="#222" font-size="22">188.4 ms</text>
 <text x="372" y="1106" text-anchor="end" fill="#222" font-size="28">@tldraw/state</text>
-<rect x="390" y="1080" width="550.8371404987024" height="52" rx="2" fill="rgb(226,19,20)" />
-<text x="952.8371404987024" y="1106" text-anchor="start" fill="#222" font-size="22">264.9 ms</text>
+<rect x="390" y="1080" width="541.628523214087" height="52" rx="2" fill="rgb(226,19,20)" />
+<text x="943.628523214087" y="1106" text-anchor="start" fill="#222" font-size="22">254.6 ms</text>
 <text x="372" y="1174" text-anchor="end" fill="#222" font-size="28">TC39 Signals Polyfill</text>
-<rect x="390" y="1148" width="1147.4653158516385" height="52" rx="2" fill="rgb(240,9,20)" />
-<text x="1549.4653158516385" y="1174" text-anchor="start" fill="#222" font-size="22">551.9 ms</text>
+<rect x="390" y="1148" width="1195.9066579969542" height="52" rx="2" fill="rgb(240,9,20)" />
+<text x="1597.9066579969542" y="1174" text-anchor="start" fill="#222" font-size="22">562.1 ms</text>
 <text x="372" y="1242" text-anchor="end" fill="#222" font-size="28">Svelte v5</text>
 <rect x="390" y="1216" width="1320" height="52" rx="2" fill="rgb(255,0,20)" />
-<text x="1698" y="1242" text-anchor="end" fill="white" font-size="22">634.9 ms</text>
+<text x="1698" y="1242" text-anchor="end" fill="white" font-size="22">620.4 ms</text>
   <line x1="390" y1="96" x2="390" y2="1284" stroke="#222" stroke-width="2" />
   <text x="1050" y="1366" text-anchor="middle" fill="#333" font-size="26">Average time (ms)</text>
 </svg>

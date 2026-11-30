@@ -1,15 +1,15 @@
 import {
-  BEYOND_DONE,
-  MAYBE_DIRTY,
-  CLEAN,
-  DEPENDENTS_KNOWN_TO_BE_ALL_DIRTY,
-  DIRTY,
-  MARKED_BEYOND,
-  OBSERVED,
-  UNCOMPUTED,
+  type MAYBE_DIRTY,
+  type CLEAN,
+  type DEPENDENTS_KNOWN_TO_BE_ALL_DIRTY,
+  type DIRTY,
+  type MARKED_BEYOND,
+  type HAS_CALLBACK,
+  type UNCOMPUTED,
   type MutableDerivedNode,
   type MutableEdge,
   type MutableSourceNode,
+  type SourceDependents,
 } from './nodes';
 
 /**
@@ -41,44 +41,52 @@ export function clearMarkedUnneeded(): void {
 export function storeValue<TValue>(
   source: MutableSourceNode<TValue>,
   value: TValue,
-): MutableEdge<MutableSourceNode<unknown>> | undefined {
+): MutableEdge<SourceDependents> | undefined {
   source.value = value;
-  if (source.dependentsStatus === DEPENDENTS_KNOWN_TO_BE_ALL_DIRTY) {
+  if (
+    source.dependentsStatus ===
+    (1 satisfies typeof DEPENDENTS_KNOWN_TO_BE_ALL_DIRTY)
+  ) {
     return undefined;
   }
-  source.dependentsStatus = DEPENDENTS_KNOWN_TO_BE_ALL_DIRTY;
+  source.dependentsStatus = 1 satisfies typeof DEPENDENTS_KNOWN_TO_BE_ALL_DIRTY;
   return source.firstDependent;
 }
 
 /**
  * Marks a write's readers and every node above them. A `CLEAN` reader becomes
- * `DIRTY`, and a `CLEAN` node above becomes `MAYBE_DIRTY`. An observed node that this
+ * `DIRTY`, and a `CLEAN` node above becomes `MAYBE_DIRTY`. A node with a callback that this
  * takes out of `CLEAN` goes on the flush queue, unless marking reached it only
- * beyond another observed node: such a node is `MAYBE_DIRTY` with
- * `MARKED_BEYOND`, the change of the observed node below it puts it on the
+ * beyond another node with a callback: such a node is `MAYBE_DIRTY` with
+ * `MARKED_BEYOND`, the change of the node with a callback below it puts it on the
  * flush queue, and if that node keeps its value, a read verifies it.
  */
-export function markDirtyQueue<TDependency>(
+export function markDirtyQueue(
   initialQueue: Array<MutableDerivedNode<unknown>> | undefined,
-  first: MutableEdge<TDependency>,
+  first: MutableEdge<SourceDependents>,
 ): Array<MutableDerivedNode<unknown>> | undefined {
   let queue = initialQueue;
   // `held` is the latest marked lazy node with dependents, and the stack holds
   // the earlier ones, so a write that reaches one allocates no array.
-  // `beyond` holds the queued observed nodes with dependents.
+  // `beyond` holds the nodes with callbacks that have dependents and that this
+  // marking put on the flush queue.
   let stack: Array<MutableDerivedNode<unknown>> | undefined;
   let held: MutableDerivedNode<unknown> | undefined;
   let beyond: Array<MutableDerivedNode<unknown>> | undefined;
-  let edge: MutableEdge<TDependency> | undefined = first;
+  let edge: MutableEdge<SourceDependents> | undefined = first;
   while (edge !== undefined) {
     const node = edge.dependent;
     edge = edge.nextDependent;
     switch (node.status) {
-      case CLEAN:
-        node.status = DIRTY;
-        if (node.evaluation === OBSERVED) {
-          queue = queueObservedNode(queue, node);
-          if (node.firstDependent !== undefined) {
+      case 3 satisfies typeof CLEAN:
+        node.status = 1 satisfies typeof DIRTY;
+        if (node.evaluation === (1 satisfies typeof HAS_CALLBACK)) {
+          queue = queueNodeWithCallback(queue, node);
+          const firstDependent = node.firstDependent;
+          if (
+            firstDependent !== undefined &&
+            firstDependent !== node.beyondStop
+          ) {
             (beyond ??= []).push(node);
           }
         } else if (node.firstDependent !== undefined) {
@@ -91,15 +99,16 @@ export function markDirtyQueue<TDependency>(
         }
         break;
       // Internal invariant: a `MAYBE_DIRTY` node marked its dependents when it
-      // left `CLEAN`, or is observed and went on the flush queue then. One that
-      // marking reached only beyond an observed node is marked again in line:
-      // put on the flush queue if it is observed, walked through if it is lazy.
-      case MAYBE_DIRTY:
-        node.status = DIRTY;
-        if ((node.flags & MARKED_BEYOND) !== 0) {
-          node.flags &= ~MARKED_BEYOND;
-          if (node.evaluation === OBSERVED) {
-            queue = queueObservedNode(queue, node);
+      // left `CLEAN`, or has a callback and went on the flush queue then. One with
+      // `MARKED_BEYOND` loses the bit and is marked again by the walk through
+      // lazy nodes. It goes on the flush queue if it has a callback, and the walk
+      // goes on through it if it is lazy.
+      case 2 satisfies typeof MAYBE_DIRTY:
+        node.status = 1 satisfies typeof DIRTY;
+        if ((node.flags & (2 satisfies typeof MARKED_BEYOND)) !== 0) {
+          node.flags &= ~(2 satisfies typeof MARKED_BEYOND);
+          if (node.evaluation === (1 satisfies typeof HAS_CALLBACK)) {
+            queue = queueNodeWithCallback(queue, node);
           } else if (node.firstDependent !== undefined) {
             if (held !== undefined) {
               (stack ??= []).push(held);
@@ -110,8 +119,8 @@ export function markDirtyQueue<TDependency>(
         break;
       // Internal invariant: a `DIRTY` node was marked earlier. An `UNCOMPUTED`
       // node has no edge to a dependency, so no list of dependents has it.
-      case DIRTY:
-      case UNCOMPUTED:
+      case 1 satisfies typeof DIRTY:
+      case 0 satisfies typeof UNCOMPUTED:
         break;
     }
   }
@@ -122,11 +131,11 @@ export function markDirtyQueue<TDependency>(
 
 /**
  * Marks the `CLEAN` dependents of `held` and of each node on the stack
- * `MAYBE_DIRTY`, putting each observed one on the flush queue, and the `CLEAN`
+ * `MAYBE_DIRTY`, putting each one with a callback on the flush queue, and the `CLEAN`
  * dependents of each node on `beyond` `MAYBE_DIRTY` with `MARKED_BEYOND`, putting
  * none on the flush queue. It continues through every node it marks. The
- * beyond walk skips a node with `BEYOND_DONE` and sets the bit on each node it
- * walks.
+ * walk over `beyond` visits only edges before `beyondStop` and advances
+ * `beyondStop` to `firstDependent`.
  */
 export function markMaybeDirtyQueue(
   initialQueue: Array<MutableDerivedNode<unknown>> | undefined,
@@ -144,12 +153,16 @@ export function markMaybeDirtyQueue(
       const dependent = dependentEdge.dependent;
       dependentEdge = dependentEdge.nextDependent;
       switch (dependent.status) {
-        case CLEAN:
-          dependent.status = MAYBE_DIRTY;
-          dependent.flags &= ~MARKED_BEYOND;
-          if (dependent.evaluation === OBSERVED) {
-            queue = queueObservedNode(queue, dependent);
-            if (dependent.firstDependent !== undefined) {
+        case 3 satisfies typeof CLEAN:
+          dependent.status = 2 satisfies typeof MAYBE_DIRTY;
+          dependent.flags &= ~(2 satisfies typeof MARKED_BEYOND);
+          if (dependent.evaluation === (1 satisfies typeof HAS_CALLBACK)) {
+            queue = queueNodeWithCallback(queue, dependent);
+            const firstDependent = dependent.firstDependent;
+            if (
+              firstDependent !== undefined &&
+              firstDependent !== dependent.beyondStop
+            ) {
               (beyond ??= []).push(dependent);
             }
           } else if (dependent.firstDependent !== undefined) {
@@ -162,11 +175,11 @@ export function markMaybeDirtyQueue(
             addMarkedUnneeded(dependent);
           }
           break;
-        case MAYBE_DIRTY:
-          if ((dependent.flags & MARKED_BEYOND) !== 0) {
-            dependent.flags &= ~MARKED_BEYOND;
-            if (dependent.evaluation === OBSERVED) {
-              queue = queueObservedNode(queue, dependent);
+        case 2 satisfies typeof MAYBE_DIRTY:
+          if ((dependent.flags & (2 satisfies typeof MARKED_BEYOND)) !== 0) {
+            dependent.flags &= ~(2 satisfies typeof MARKED_BEYOND);
+            if (dependent.evaluation === (1 satisfies typeof HAS_CALLBACK)) {
+              queue = queueNodeWithCallback(queue, dependent);
             } else if (dependent.firstDependent !== undefined) {
               if (dependentEdge === undefined) {
                 dependentEdge = dependent.firstDependent;
@@ -178,8 +191,8 @@ export function markMaybeDirtyQueue(
           break;
         // Internal invariant: a lazy node that is not `CLEAN` has no `CLEAN`
         // dependents.
-        case DIRTY:
-        case UNCOMPUTED:
+        case 1 satisfies typeof DIRTY:
+        case 0 satisfies typeof UNCOMPUTED:
           break;
       }
     }
@@ -190,22 +203,24 @@ export function markMaybeDirtyQueue(
   }
   marked = beyond.pop();
   while (marked !== undefined) {
-    if ((marked.flags & BEYOND_DONE) !== 0) {
-      marked = beyond.pop();
-      continue;
-    }
-    marked.flags |= BEYOND_DONE;
     let dependentEdge = marked.firstDependent;
-    while (dependentEdge !== undefined) {
-      const dependent = dependentEdge.dependent;
-      dependentEdge = dependentEdge.nextDependent;
-      if (dependent.status === CLEAN) {
-        dependent.status = MAYBE_DIRTY;
-        dependent.flags |= MARKED_BEYOND;
-        if (dependent.firstDependent !== undefined) {
-          beyond.push(dependent);
-        } else if (dependent.firstRetain === undefined) {
-          addMarkedUnneeded(dependent);
+    const stop = marked.beyondStop;
+    if (dependentEdge !== stop) {
+      marked.beyondStop = dependentEdge;
+      while (dependentEdge !== stop) {
+        const dependent = dependentEdge!.dependent;
+        dependentEdge = dependentEdge!.nextDependent;
+        if (dependent.status === (3 satisfies typeof CLEAN)) {
+          dependent.status = 2 satisfies typeof MAYBE_DIRTY;
+          dependent.flags |= 2 satisfies typeof MARKED_BEYOND;
+          const firstDependent = dependent.firstDependent;
+          if (firstDependent !== undefined) {
+            if (firstDependent !== dependent.beyondStop) {
+              beyond.push(dependent);
+            }
+          } else if (dependent.firstRetain === undefined) {
+            addMarkedUnneeded(dependent);
+          }
         }
       }
     }
@@ -215,20 +230,28 @@ export function markMaybeDirtyQueue(
 }
 
 /**
- * Marks the dependents of the observed `node`, whose refresh changed its
- * value. A `CLEAN` direct dependent becomes `DIRTY`, and each `CLEAN` node that a
- * walk through lazy nodes reaches beyond them becomes `MAYBE_DIRTY`. A `MAYBE_DIRTY`
- * node marked only beyond an observed node is marked in line. Each observed
- * node that this marks goes on `observedNodes`, and the walk does not continue
- * through it: its own refresh marks what is beyond it. A node that an earlier
- * marking reached in line has its observed dependents on a flush queue
- * already, so the walk stops at it.
+ * Marks the dependents of `node`, a node with a callback whose refresh changed
+ * its value. A `MAYBE_DIRTY` direct dependent becomes `DIRTY`. A `MAYBE_DIRTY`
+ * node with `MARKED_BEYOND` loses the bit, and the walk treats it as it treats
+ * a node it marks. Each node with a callback that this marks goes on
+ * `flushQueue`, and the walk does not continue through it: its own refresh
+ * marks what is beyond it. A node that is `DIRTY`, or `MAYBE_DIRTY` without
+ * `MARKED_BEYOND`, has its dependents with callbacks on a flush queue already,
+ * so the walk stops at it. The walk beyond the direct dependents is the walk
+ * through lazy nodes of `markMaybeDirtyQueue`, with `flushQueue` as the
+ * queue.
+ *
+ * Internal invariant: no node this walk reaches is `CLEAN`. `node` was not
+ * `CLEAN` before its refresh, so by C no dependent of it was `CLEAN`, and
+ * during its computation only nodes below it run. The walk continues only
+ * through lazy nodes that are not `CLEAN`, which have no `CLEAN` dependents,
+ * so it reaches no `CLEAN` node and runs no beyond walk.
  */
 export function markFromChange(
-  observedNodes: Array<MutableDerivedNode<unknown>>,
+  flushQueue: Array<MutableDerivedNode<unknown>>,
   node: MutableDerivedNode<unknown>,
 ): void {
-  node.flags &= ~BEYOND_DONE;
+  node.beyondStop = undefined;
   let stack: Array<MutableDerivedNode<unknown>> | undefined;
   let held: MutableDerivedNode<unknown> | undefined;
   let edge = node.firstDependent;
@@ -236,25 +259,12 @@ export function markFromChange(
     const dependent = edge.dependent;
     edge = edge.nextDependent;
     switch (dependent.status) {
-      case CLEAN:
-        dependent.status = DIRTY;
-        if (dependent.evaluation === OBSERVED) {
-          observedNodes.push(dependent);
-        } else if (dependent.firstDependent !== undefined) {
-          if (held !== undefined) {
-            (stack ??= []).push(held);
-          }
-          held = dependent;
-        } else if (dependent.firstRetain === undefined) {
-          addMarkedUnneeded(dependent);
-        }
-        break;
-      case MAYBE_DIRTY:
-        dependent.status = DIRTY;
-        if ((dependent.flags & MARKED_BEYOND) !== 0) {
-          dependent.flags &= ~MARKED_BEYOND;
-          if (dependent.evaluation === OBSERVED) {
-            observedNodes.push(dependent);
+      case 2 satisfies typeof MAYBE_DIRTY:
+        dependent.status = 1 satisfies typeof DIRTY;
+        if ((dependent.flags & (2 satisfies typeof MARKED_BEYOND)) !== 0) {
+          dependent.flags &= ~(2 satisfies typeof MARKED_BEYOND);
+          if (dependent.evaluation === (1 satisfies typeof HAS_CALLBACK)) {
+            flushQueue.push(dependent);
           } else if (dependent.firstDependent !== undefined) {
             if (held !== undefined) {
               (stack ??= []).push(held);
@@ -263,57 +273,18 @@ export function markFromChange(
           }
         }
         break;
-      case DIRTY:
-      case UNCOMPUTED:
+      case 3 satisfies typeof CLEAN:
+      case 1 satisfies typeof DIRTY:
+      case 0 satisfies typeof UNCOMPUTED:
         break;
     }
   }
-  let marked = held;
-  while (marked !== undefined) {
-    let dependentEdge = marked.firstDependent;
-    while (dependentEdge !== undefined) {
-      const dependent = dependentEdge.dependent;
-      dependentEdge = dependentEdge.nextDependent;
-      switch (dependent.status) {
-        case CLEAN:
-          dependent.status = MAYBE_DIRTY;
-          dependent.flags &= ~MARKED_BEYOND;
-          if (dependent.evaluation === OBSERVED) {
-            observedNodes.push(dependent);
-          } else if (dependent.firstDependent !== undefined) {
-            if (dependentEdge === undefined) {
-              dependentEdge = dependent.firstDependent;
-            } else {
-              (stack ??= []).push(dependent);
-            }
-          } else if (dependent.firstRetain === undefined) {
-            addMarkedUnneeded(dependent);
-          }
-          break;
-        case MAYBE_DIRTY:
-          if ((dependent.flags & MARKED_BEYOND) !== 0) {
-            dependent.flags &= ~MARKED_BEYOND;
-            if (dependent.evaluation === OBSERVED) {
-              observedNodes.push(dependent);
-            } else if (dependent.firstDependent !== undefined) {
-              if (dependentEdge === undefined) {
-                dependentEdge = dependent.firstDependent;
-              } else {
-                (stack ??= []).push(dependent);
-              }
-            }
-          }
-          break;
-        case DIRTY:
-        case UNCOMPUTED:
-          break;
-      }
-    }
-    marked = stack === undefined ? undefined : stack.pop();
+  if (held !== undefined) {
+    markMaybeDirtyQueue(flushQueue, held, stack, undefined);
   }
 }
 
-function queueObservedNode(
+function queueNodeWithCallback(
   queue: Array<MutableDerivedNode<unknown>> | undefined,
   node: MutableDerivedNode<unknown>,
 ): Array<MutableDerivedNode<unknown>> {
@@ -332,12 +303,12 @@ export function markMaybeDirtyDependentsDirty(
     const node = edge.dependent;
     edge = edge.nextDependent;
     switch (node.status) {
-      case MAYBE_DIRTY:
-        node.status = DIRTY;
+      case 2 satisfies typeof MAYBE_DIRTY:
+        node.status = 1 satisfies typeof DIRTY;
         break;
-      case DIRTY:
-      case CLEAN:
-      case UNCOMPUTED:
+      case 1 satisfies typeof DIRTY:
+      case 3 satisfies typeof CLEAN:
+      case 0 satisfies typeof UNCOMPUTED:
         break;
     }
   }
